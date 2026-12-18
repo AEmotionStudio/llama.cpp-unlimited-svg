@@ -60,7 +60,7 @@ def main():
     server = (args.build / ("llama-server.exe" if os.name == "nt" else "llama-server")).resolve()
     print(subprocess.run([server, "--list-devices"], capture_output=True, text=True, check=True).stdout)
     command = [server, "-m", args.models / "Unlimited-SVG-Q8_0.gguf",
-               "--mmproj", args.models / "mmproj-Unlimited-SVG-BF16.gguf", "-c", "8192", "-np", "1", "-fa", "on",
+               "--mmproj", args.models / "mmproj-Unlimited-SVG-F16.gguf", "-c", "8192", "-np", "1", "-fa", "on",
                "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--no-ui", "--offline", "--cache-ram", "0",
                "--host", "127.0.0.1", "--port", str(PORT)]
     if args.device == "none":

@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  MODEL: https://huggingface.co/AEmotionStudio/Unlimited-SVG-GGUF/resolve/be22ccf857980418742a5a881fe9f34858083898
+  MODEL: https://huggingface.co/AEmotionStudio/Unlimited-SVG-GGUF/resolve/4c99c490f44505d39d16c0d8ee76b2a920cc7814
   VULKAN_VERSION: 1.4.357.0
 
 jobs:
@@ -74,7 +74,7 @@ jobs:
       - name: Download the model
         run: |
           mkdir -p models && cd models
-          for file in Unlimited-SVG-Q8_0.gguf mmproj-Unlimited-SVG-BF16.gguf; do curl -fsSL --retry 3 -o "$file" "$MODEL/$file"; done
+          for file in Unlimited-SVG-Q8_0.gguf mmproj-Unlimited-SVG-F16.gguf; do curl -fsSL --retry 3 -o "$file" "$MODEL/$file"; done
 
       # These computers have no graphics card to speak of, so this is the processor: slow, but it runs the whole program.
       - name: Convert a picture
