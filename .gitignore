@@ -1,0 +1,6 @@
+/src/
+/build/
+/out/
+*.log
+__pycache__/
+/models

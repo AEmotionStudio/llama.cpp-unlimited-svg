@@ -1,0 +1,118 @@
+name: Build
+
+# Every push is built and tested. A tag starting with v also publishes the three packages as a release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODEL: https://huggingface.co/AEmotionStudio/Unlimited-SVG-GGUF/resolve/be22ccf857980418742a5a881fe9f34858083898
+  VULKAN_VERSION: 1.4.357.0
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64-vulkan, os: ubuntu-22.04 }      # an old system, so the program runs on newer ones too
+          - { name: windows-x64-vulkan, os: windows-2022 }
+          - { name: macos-arm64-metal, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build xz-utils
+          curl -fsSL -o sdk.tar.xz "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_VERSION.tar.xz"
+          mkdir -p "$RUNNER_TEMP/sdk" && tar -xJf sdk.tar.xz -C "$RUNNER_TEMP/sdk" && rm sdk.tar.xz
+          echo "VULKAN_SDK=$RUNNER_TEMP/sdk/$VULKAN_VERSION/x86_64" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/sdk/$VULKAN_VERSION/x86_64/bin" >> "$GITHUB_PATH"
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: ./build.sh "-DCMAKE_PREFIX_PATH=$VULKAN_SDK" "-DCMAKE_EXE_LINKER_FLAGS=-static-libgcc -static-libstdc++" "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc"
+
+      - name: Build (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          command -v ninja || brew install ninja
+          ./build.sh
+
+      - name: Tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          & "$env:RUNNER_TEMP\sdk.exe" --accept-licenses --default-answer --confirm-command install | Out-Null
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set CC=cl
+          set CXX=cl
+          "%ProgramFiles%\Git\bin\bash.exe" build.sh || exit /b 1
+          rem Microsoft's runtime goes beside the program, so nothing has to be installed first.
+          for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do for /r "%VCToolsRedistDir%x64" %%d in (%%f*) do if /i "%%~nxd"=="%%f" copy /y "%%d" out\
+          dir out
+
+      - name: Download the model
+        run: |
+          mkdir -p models && cd models
+          for file in Unlimited-SVG-Q8_0.gguf mmproj-Unlimited-SVG-BF16.gguf; do curl -fsSL --retry 3 -o "$file" "$MODEL/$file"; done
+
+      # These computers have no graphics card to speak of, so this is the processor: slow, but it runs the whole program.
+      - name: Convert a picture
+        run: |
+          PY=python3; [[ "$RUNNER_OS" == Windows ]] && PY=python
+          $PY -X utf8 test.py out models --device none
+      - name: Convert a picture with Metal
+        if: runner.os == 'macOS'
+        continue-on-error: true        # a virtual Mac's graphics card is not a real one
+        run: python3 test.py out models
+
+      - name: Pack
+        run: |
+          name="llama-server-${{ matrix.name }}"
+          mkdir -p dist
+          if [[ "$RUNNER_OS" == Windows ]]; then (cd out && 7z a -bso0 "../dist/$name.zip" .); else tar -czf "dist/$name.tar.gz" -C out .; fi
+          ls -l dist
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum llama-server-* | tee SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "llama-server with Unlimited-SVG support. See the README for what is in it." llama-server-* SHA256SUMS
